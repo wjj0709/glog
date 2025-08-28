@@ -5,44 +5,52 @@ import (
 	"log/slog"
 )
 
-var log *slog.Logger
+var logger *slog.Logger
 
 func init() {
-	// 控制台 Handler（自定义格式）
+	// 文件 Handler
+	fileHandler := NewLevelFileHandler("logs")
+
+	// 控制台 Handler（自定义格式，不使用key=value）
 	consoleHandler := &ConsoleHandler{}
 
-	log = slog.New(consoleHandler)
+	// 创建多重处理器
+	multiHandler := &MultiHandler{
+		handlers: []slog.Handler{consoleHandler, fileHandler},
+	}
+
+	logger = slog.New(multiHandler)
 }
 
 func Debug(msg string, args ...any) {
-	log.Debug(msg, args...)
+	logger.Debug(msg, args...)
 }
 
 func Info(msg string, args ...any) {
-	log.Info(msg, args...)
+	logger.Info(msg, args...)
 }
 
 func Warn(msg string, args ...any) {
-	log.Warn(msg, args...)
+	logger.Warn(msg, args...)
 }
 
 func Error(msg string, args ...any) {
-	log.Error(msg, args...)
+	logger.Error(msg, args...)
 }
 
 // 格式化打印函数
 func Debugf(format string, args ...any) {
-	log.Debug(fmt.Sprintf(format, args...))
+	logger.Debug(fmt.Sprintf(format, args...))
 }
 
 func Infof(format string, args ...any) {
-	log.Info(fmt.Sprintf(format, args...))
+	logger.Info(fmt.Sprintf(format, args...))
 }
 
 func Warnf(format string, args ...any) {
-	log.Warn(fmt.Sprintf(format, args...))
+	logger.Warn(fmt.Sprintf(format, args...))
 }
 
 func Errorf(format string, args ...any) {
-	log.Error(fmt.Sprintf(format, args...))
+	logger.Error(fmt.Sprintf(format, args...))
 }
