@@ -1,11 +1,13 @@
 package logger
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"glog/config"
@@ -19,12 +21,30 @@ type Logger struct {
 	errorLogger *slog.Logger
 	allLogger   *slog.Logger
 	writers     []LogWriter
+
+	// 关闭控制
+	mu            sync.RWMutex
+	closed        bool
+	cleanupCancel context.CancelFunc
+	cleanupDone   chan struct{}
 }
 
 var globalLogger *Logger
 
-// Init 初始化日志系统
-func Init() error {
+func init() {
+	// 加载配置文件
+	if err := config.LoadConfig("config.yaml"); err != nil {
+		fmt.Printf("加载配置失败: %v", err)
+	}
+
+	// 初始化日志系统
+	if err := initialization(); err != nil {
+		fmt.Printf("初始化日志系统失败: %v", err)
+	}
+}
+
+// initialization 初始化日志系统
+func initialization() error {
 	cfg := config.GlobalConfig
 	if cfg == nil {
 		return fmt.Errorf("配置未加载")
@@ -74,6 +94,9 @@ func Init() error {
 	// 解析日志级别
 	// level := parseLevel(cfg.Log.Level)
 
+	// 创建关闭控制
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// 创建各级别日志器
 	globalLogger = &Logger{
 		debugLogger: slog.New(NewCustomHandler(debugMultiWriter, slog.LevelDebug)),
@@ -85,117 +108,203 @@ func Init() error {
 			debugWriter, infoWriter, warnWriter, errorWriter, allWriter,
 			debugMultiWriter, infoMultiWriter, warnMultiWriter, errorMultiWriter, allMultiWriter,
 		},
+		cleanupCancel: cancel,
+		cleanupDone:   make(chan struct{}),
 	}
 
 	// 启动日志清理任务
-	go startLogCleanup()
+	go startLogCleanup(ctx)
 
 	return nil
 }
 
 // Debug 记录DEBUG级别日志
 func Debug(msg string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.debugLogger.Debug(msg, args...)
 	}
 }
 
 // Info 记录INFO级别日志
 func Info(msg string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.infoLogger.Info(msg, args...)
 	}
 }
 
 // Warn 记录WARN级别日志
 func Warn(msg string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.warnLogger.Warn(msg, args...)
 	}
 }
 
 // Error 记录ERROR级别日志
 func Error(msg string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.errorLogger.Error(msg, args...)
 	}
 }
 
 // Debugf 记录格式化的DEBUG级别日志
 func Debugf(format string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.debugLogger.Debug(fmt.Sprintf(format, args...))
 	}
 }
 
 // Infof 记录格式化的INFO级别日志
 func Infof(format string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.infoLogger.Info(fmt.Sprintf(format, args...))
 	}
 }
 
 // Warnf 记录格式化的WARN级别日志
 func Warnf(format string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.warnLogger.Warn(fmt.Sprintf(format, args...))
 	}
 }
 
 // Errorf 记录格式化的ERROR级别日志
 func Errorf(format string, args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.errorLogger.Error(fmt.Sprintf(format, args...))
 	}
 }
 
 // Debugln 记录DEBUG级别日志（自动换行）
 func Debugln(args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.debugLogger.Debug(fmt.Sprintln(args...))
 	}
 }
 
 // Infoln 记录INFO级别日志（自动换行）
 func Infoln(args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.infoLogger.Info(fmt.Sprintln(args...))
 	}
 }
 
 // Warnln 记录WARN级别日志（自动换行）
 func Warnln(args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.warnLogger.Warn(fmt.Sprintln(args...))
 	}
 }
 
 // Errorln 记录ERROR级别日志（自动换行）
 func Errorln(args ...any) {
-	if globalLogger != nil {
+	if globalLogger != nil && !IsClosed() {
 		globalLogger.errorLogger.Error(fmt.Sprintln(args...))
 	}
 }
 
 // Close 关闭日志系统
 func Close() error {
-	if globalLogger != nil {
-		for _, writer := range globalLogger.writers {
+	return CloseWithTimeout(30 * time.Second)
+}
+
+// CloseWithTimeout 带超时的关闭日志系统
+func CloseWithTimeout(timeout time.Duration) error {
+	if globalLogger == nil {
+		return nil
+	}
+
+	globalLogger.mu.Lock()
+	defer globalLogger.mu.Unlock()
+
+	// 防止重复关闭
+	if globalLogger.closed {
+		return nil
+	}
+
+	// 标记为已关闭
+	globalLogger.closed = true
+
+	// 记录关闭日志
+	globalLogger.infoLogger.Info("正在关闭日志系统...")
+
+	// 停止清理任务
+	if globalLogger.cleanupCancel != nil {
+		globalLogger.cleanupCancel()
+	}
+
+	// 等待清理任务完成，带超时
+	if globalLogger.cleanupDone != nil {
+		select {
+		case <-globalLogger.cleanupDone:
+			// 清理任务正常结束
+		case <-time.After(timeout):
+			// 超时，强制继续
+			globalLogger.warnLogger.Warn("等待清理任务完成超时，强制关闭")
+		}
+	}
+
+	// 关闭所有写入器
+	var errors []error
+	for i, writer := range globalLogger.writers {
+		if writer != nil {
 			if err := writer.Close(); err != nil {
-				return err
+				errors = append(errors, fmt.Errorf("关闭写入器 %d 失败: %w", i, err))
 			}
 		}
 	}
+
+	// 清空全局日志器
+	globalLogger = nil
+
+	// 如果有错误，返回合并的错误信息
+	if len(errors) > 0 {
+		var errMsg strings.Builder
+		errMsg.WriteString("关闭日志系统时发生错误: ")
+		for i, err := range errors {
+			if i > 0 {
+				errMsg.WriteString("; ")
+			}
+			errMsg.WriteString(err.Error())
+		}
+		return fmt.Errorf(errMsg.String())
+	}
+
 	return nil
 }
 
+// IsClosed 检查日志系统是否已关闭
+func IsClosed() bool {
+	if globalLogger == nil {
+		return true
+	}
+
+	globalLogger.mu.RLock()
+	defer globalLogger.mu.RUnlock()
+	return globalLogger.closed
+}
+
 // startLogCleanup 启动日志清理任务
-func startLogCleanup() {
+func startLogCleanup(ctx context.Context) {
+	defer func() {
+		if globalLogger != nil {
+			close(globalLogger.cleanupDone)
+		}
+	}()
+
 	ticker := time.NewTicker(24 * time.Hour) // 每天检查一次
 	defer ticker.Stop()
 
-	for range ticker.C {
-		cleanupOldLogs()
+	// 立即执行一次清理
+	cleanupOldLogs()
+
+	for {
+		select {
+		case <-ctx.Done():
+			// 收到关闭信号，退出清理任务
+			return
+		case <-ticker.C:
+			cleanupOldLogs()
+		}
 	}
 }
 

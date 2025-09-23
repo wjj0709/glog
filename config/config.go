@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/spf13/viper"
 )
@@ -40,6 +39,5 @@ func LoadConfig(configPath string) error {
 		return fmt.Errorf("解析配置文件失败: %w", err)
 	}
 
-	log.Printf("配置加载成功: %+v", GlobalConfig)
 	return nil
 }
