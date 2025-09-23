@@ -1,0 +1,9 @@
+# 日志配置
+log:
+  # 日志目录配置
+  directory: "logs"
+  
+# 其他配置可以在这里添加
+app:
+  name: "glog"
+  version: "1.0.0"

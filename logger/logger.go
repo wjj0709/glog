@@ -8,8 +8,8 @@ import (
 var logger *slog.Logger
 
 func init() {
-	// 文件 Handler
-	fileHandler := NewLevelFileHandler("logs")
+	// 文件 Handler（传入空字符串以使用配置文件中的设置）
+	fileHandler := NewLevelFileHandler("")
 
 	// 控制台 Handler（自定义格式，不使用key=value）
 	consoleHandler := &ConsoleHandler{}

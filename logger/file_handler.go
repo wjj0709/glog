@@ -7,7 +7,29 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/spf13/viper"
 )
+
+// getLogDirectoryFromConfig 从配置文件读取日志目录
+func getLogDirectoryFromConfig() string {
+	// 创建新的 viper 实例以避免缓存问题
+	v := viper.New()
+	v.SetConfigName("config")
+	v.SetConfigType("yaml")
+	v.AddConfigPath(".")
+	v.AddConfigPath("./config")
+	v.SetDefault("log.directory", "logs")
+
+	// 尝试读取配置文件
+	if err := v.ReadInConfig(); err != nil {
+		// 如果读取失败，返回默认值
+		return "logs"
+	}
+
+	// 返回配置的日志目录
+	return v.GetString("log.directory")
+}
 
 // LevelFileHandler 根据日志级别写入不同文件，同时所有日志也写入统一文件，历史日志按日期归档
 type LevelFileHandler struct {
@@ -23,7 +45,8 @@ type LevelFileHandler struct {
 func NewLevelFileHandler(logDir string) *LevelFileHandler {
 	// 创建日志目录（如果不存在）
 	if logDir == "" {
-		logDir = "logs" // 默认目录
+		// 从配置文件读取日志目录，如果配置不存在则使用默认值
+		logDir = getLogDirectoryFromConfig()
 	}
 
 	if err := os.MkdirAll(logDir, 0755); err != nil {
@@ -234,21 +257,21 @@ func (h *LevelFileHandler) Handle(ctx context.Context, r slog.Record) error {
 		logCtx.Filename,
 		logCtx.Line,
 		message)
-	
+
 	// 写入对应级别的文件
 	if levelFile != nil {
 		if _, err := levelFile.WriteString(logLine); err != nil {
 			return err
 		}
 	}
-	
+
 	// 同时写入统一的app.log文件
 	if h.appFile != nil {
 		if _, err := h.appFile.WriteString(logLine); err != nil {
 			return err
 		}
 	}
-	
+
 	return nil
 }
 
