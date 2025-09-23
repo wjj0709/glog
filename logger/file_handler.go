@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-// LevelFileHandler 根据日志级别写入不同文件，历史日志按日期归档
+// LevelFileHandler 根据日志级别写入不同文件，同时所有日志也写入统一文件，历史日志按日期归档
 type LevelFileHandler struct {
 	baseLogDir  string
 	currentDate string
+	appFile     *os.File // 统一日志文件
 	infoFile    *os.File
 	debugFile   *os.File
 	warnFile    *os.File
@@ -43,12 +44,18 @@ func NewLevelFileHandler(logDir string) *LevelFileHandler {
 // initCurrentLogFiles 初始化当前日志文件
 func (h *LevelFileHandler) initCurrentLogFiles() {
 	// 创建当前日志文件路径（直接在logs目录下）
+	appPath := filepath.Join(h.baseLogDir, "app.log")
 	infoPath := filepath.Join(h.baseLogDir, "info.log")
 	debugPath := filepath.Join(h.baseLogDir, "debug.log")
 	warnPath := filepath.Join(h.baseLogDir, "warn.log")
 	errorPath := filepath.Join(h.baseLogDir, "error.log")
 
 	var err error
+	h.appFile, err = os.OpenFile(appPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		panic(err)
+	}
+
 	h.infoFile, err = os.OpenFile(infoPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		panic(err)
@@ -89,6 +96,7 @@ func (h *LevelFileHandler) archiveHistoryLogs() {
 		fmt.Printf("Failed to create history directory %s: %v\n", historyDir, err)
 	} else {
 		// 移动历史日志文件到日期目录
+		h.moveLogFile("app.log", historyDir)
 		h.moveLogFile("info.log", historyDir)
 		h.moveLogFile("debug.log", historyDir)
 		h.moveLogFile("warn.log", historyDir)
@@ -161,6 +169,10 @@ func (h *LevelFileHandler) cleanupOldLogs() {
 
 // closeFiles 关闭所有打开的文件
 func (h *LevelFileHandler) closeFiles() {
+	if h.appFile != nil {
+		h.appFile.Close()
+		h.appFile = nil
+	}
 	if h.infoFile != nil {
 		h.infoFile.Close()
 		h.infoFile = nil
@@ -183,18 +195,19 @@ func (h *LevelFileHandler) Handle(ctx context.Context, r slog.Record) error {
 	// 检查是否需要归档历史日志
 	h.archiveHistoryLogs()
 
-	var f *os.File
+	// 根据级别选择对应的文件
+	var levelFile *os.File
 	switch r.Level {
 	case slog.LevelDebug:
-		f = h.debugFile
+		levelFile = h.debugFile
 	case slog.LevelInfo:
-		f = h.infoFile
+		levelFile = h.infoFile
 	case slog.LevelWarn:
-		f = h.warnFile
+		levelFile = h.warnFile
 	case slog.LevelError:
-		f = h.errorFile
+		levelFile = h.errorFile
 	default:
-		f = h.infoFile
+		levelFile = h.infoFile
 	}
 
 	// 获取调用信息
@@ -221,8 +234,22 @@ func (h *LevelFileHandler) Handle(ctx context.Context, r slog.Record) error {
 		logCtx.Filename,
 		logCtx.Line,
 		message)
-	_, err := f.WriteString(logLine)
-	return err
+	
+	// 写入对应级别的文件
+	if levelFile != nil {
+		if _, err := levelFile.WriteString(logLine); err != nil {
+			return err
+		}
+	}
+	
+	// 同时写入统一的app.log文件
+	if h.appFile != nil {
+		if _, err := h.appFile.WriteString(logLine); err != nil {
+			return err
+		}
+	}
+	
+	return nil
 }
 
 // joinStrings 简单的字符串连接函数
