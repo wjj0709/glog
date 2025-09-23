@@ -1,9 +1,8 @@
 # 日志配置
 log:
-  # 日志目录配置
-  directory: "logs"
-  
-# 其他配置可以在这里添加
-app:
-  name: "glog"
-  version: "1.0.0"
+  # 日志文件存储目录
+  dir: "logs"
+  # 单个日志文件最大大小 (MB)
+  max_size: 1
+  # 日志文件最长保存天数
+  max_days: 30

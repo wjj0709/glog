@@ -7,78 +7,39 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Config 应用配置结构
+// Config 配置结构体
 type Config struct {
 	Log LogConfig `mapstructure:"log"`
-	App AppConfig `mapstructure:"app"`
 }
 
 // LogConfig 日志配置
 type LogConfig struct {
-	Directory string `mapstructure:"directory"`
+	Dir     string `mapstructure:"dir"`      // 日志文件存储目录
+	MaxSize int    `mapstructure:"max_size"` // 单个日志文件最大大小(MB)
+	MaxDays int    `mapstructure:"max_days"` // 日志文件最长保存天数
 }
 
-// AppConfig 应用配置
-type AppConfig struct {
-	Name    string `mapstructure:"name"`
-	Version string `mapstructure:"version"`
-}
+var GlobalConfig *Config
 
-var globalConfig *Config
-
-// InitConfig 初始化配置
-func InitConfig(configPath string) error {
-	viper.SetConfigName("config")
+// LoadConfig 加载配置文件
+func LoadConfig(configPath string) error {
+	viper.SetConfigFile(configPath)
 	viper.SetConfigType("yaml")
 
-	if configPath != "" {
-		viper.SetConfigFile(configPath)
-	} else {
-		// 默认配置文件路径
-		viper.AddConfigPath(".")
-		viper.AddConfigPath("./config")
-		viper.AddConfigPath("/etc/glog/")
-	}
-
 	// 设置默认值
-	viper.SetDefault("log.directory", "logs")
-	viper.SetDefault("app.name", "glog")
-	viper.SetDefault("app.version", "1.0.0")
+	viper.SetDefault("log.dir", "logs")
+	viper.SetDefault("log.max_size", 10)
+	viper.SetDefault("log.max_days", 30)
 
-	// 读取配置文件
 	if err := viper.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
-			// 配置文件未找到，使用默认值
-			log.Printf("配置文件未找到，使用默认配置")
-		} else {
-			return fmt.Errorf("读取配置文件失败: %w", err)
-		}
+		return fmt.Errorf("读取配置文件失败: %w", err)
 	}
 
-	// 解析配置到结构体
-	globalConfig = &Config{}
-	if err := viper.Unmarshal(globalConfig); err != nil {
-		return fmt.Errorf("解析配置失败: %w", err)
+	GlobalConfig = &Config{}
+	if err := viper.Unmarshal(GlobalConfig); err != nil {
+		return fmt.Errorf("解析配置文件失败: %w", err)
 	}
 
-	log.Printf("配置加载成功，日志目录: %s", globalConfig.Log.Directory)
+	log.Printf("配置加载成功: %+v", GlobalConfig)
 	return nil
-}
-
-// GetConfig 获取全局配置
-func GetConfig() *Config {
-	if globalConfig == nil {
-		// 如果配置未初始化，使用默认配置
-		log.Println("配置未初始化，使用默认配置")
-		return &Config{
-			Log: LogConfig{Directory: "logs"},
-			App: AppConfig{Name: "glog", Version: "1.0.0"},
-		}
-	}
-	return globalConfig
-}
-
-// GetLogDirectory 获取日志目录配置
-func GetLogDirectory() string {
-	return GetConfig().Log.Directory
 }
